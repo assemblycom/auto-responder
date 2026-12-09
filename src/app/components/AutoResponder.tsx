@@ -8,6 +8,8 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { Controller, FormProvider, SubmitHandler, useFieldArray, useForm } from 'react-hook-form';
 import { StylesConfig, components, DropdownIndicatorProps, GroupBase } from 'react-select';
 
+import { withSession } from '@/session/browser-session';
+import { isSessionEnded, SessionEnded } from '@/session/constants';
 import Days from './Days';
 import Fieldset from './Fieldset';
 import SelectField from './Select';
@@ -57,7 +59,7 @@ const defaultSelectedDays: SelectedDay[] = [
 ];
 
 interface Props {
-  onSave(data: SettingsData): Promise<void>;
+  onSave(bearer: string | null, data: SettingsData): Promise<void | SessionEnded>;
   activeSettings: SettingsData;
   internalUsers: InternalUsers;
   workspace?: WorkspaceResponse;
@@ -157,6 +159,7 @@ const ValidationSchema = z.object({
 const AutoResponder = ({ onSave, activeSettings, internalUsers, workspace }: Props) => {
   const defaultFormValues = useRef(activeSettings);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [workingHoursErrors, setWorkingHoursErrors] = useState<Record<number, string>>({});
   const methods = useForm<SettingsData>({
     mode: 'onChange',
@@ -255,8 +258,20 @@ const AutoResponder = ({ onSave, activeSettings, internalUsers, workspace }: Pro
       return;
     }
     setSaving(true);
-    await onSave(data);
-    setSaving(false);
+    setSaveError(null);
+    // The form keeps its unsaved state when a save fails, so trying again loses nothing.
+    try {
+      const result = await withSession((bearer) => onSave(bearer, data));
+      if (isSessionEnded(result)) {
+        setSaveError('Your session has ended. Open this app again from your workspace, then save.');
+        return;
+      }
+    } catch {
+      setSaveError('Your changes could not be saved. Please try again.');
+      return;
+    } finally {
+      setSaving(false);
+    }
     reset(data);
     setWorkingHoursErrors({});
     defaultFormValues.current = data;
@@ -401,6 +416,11 @@ const AutoResponder = ({ onSave, activeSettings, internalUsers, workspace }: Pro
           </div>
           {isDirty && (
             <div className="flex items-center justify-end gap-3 py-[14px] px-[20px] border-t border-gray-300">
+              {saveError && (
+                <p role="alert" className="mr-auto text-sm text-red-600">
+                  {saveError}
+                </p>
+              )}
               <button
                 className="h-8 py-1 px-3 rounded-md min-w-[70px] bg-white border border-gray-300 text-sm disabled:cursor-not-allowed disabled:opacity-70"
                 onClick={onReset}

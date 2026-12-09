@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "vitest run",
     "vercel-build": "prisma generate && next build",
     "prepare": "husky install",
     "eslint": "eslint './src/**/*.{ts,tsx}'",
@@ -22,6 +23,8 @@
     "db:_seed": "prisma migrate resolve --applied 0_init"
   },
   "dependencies": {
+    "@assembly-js/app-bridge": "^2.1.0",
+    "@assembly-js/node-sdk": "^4.4.0",
     "@emotion/react": "^11.11.3",
     "@emotion/styled": "^11.11.0",
     "@hookform/resolvers": "^3.3.2",
@@ -32,7 +35,6 @@
     "@radix-ui/react-select": "^2.0.0",
     "@sentry/nextjs": "^7.105.0",
     "@vercel/postgres": "^0.5.0",
-    "copilot-node-sdk": "^3.5.1",
     "dotenv-run-script": "^0.4.1",
     "next": "14.2.35",
     "next-plugin-svgr": "^1.1.8",
@@ -59,7 +61,8 @@
     "prisma": "^5.4.2",
     "tailwindcss": "latest",
     "ts-node": "^10.9.2",
-    "typescript": "latest"
+    "typescript": "latest",
+    "vitest": "^3"
   },
   "lint-staged": {
     "src/**/*.{ts,tsx}": [
