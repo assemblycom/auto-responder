@@ -85,16 +85,18 @@ export const exchangeSessionToken = async (token: string): Promise<ExchangedSess
     return null;
   }
 
+  // Read out here because the narrowing above does not reach into the callback below.
+  const { workspaceId, tokenId } = payload;
   // Sent through the SDK's fetch so the call carries the SDK version header.
   const response = await reach('exchange', () =>
     sdk.fetch('/v1/session', {
       method: 'POST',
       // Sent without the session id the SDK would add: the exchange is what spends it.
       headers: {
-        [API_KEY_HEADER]: `${payload.workspaceId}/${apiKey}`,
+        [API_KEY_HEADER]: `${workspaceId}/${apiKey}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ sessionId: payload.tokenId }),
+      body: JSON.stringify({ sessionId: tokenId }),
     }),
   );
   if (!response.ok) {
