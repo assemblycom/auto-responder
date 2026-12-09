@@ -41,6 +41,7 @@ Vercel build runs `prisma generate && next build`. Husky pre-commit runs `lint-s
 ### Database (Prisma + PostgreSQL/Neon)
 
 Schema in `schema.prisma` (root). Two models:
+
 - **Setting** — one per workspace: type (ENABLED/DISABLED/OUTSIDE_WORKING_HOURS), timezone, workingHours (JSONB), message text, senderId. This is used to configure the automatic response settings.
 - **Message** — log of sent auto-responses, used for hourly rate-limiting per channel/client. This is used to track the auto-response rate-limiting.
 

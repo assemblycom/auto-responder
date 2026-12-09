@@ -1,6 +1,5 @@
 import { PrismaClient } from '@prisma/client';
 import { SettingRequest, SettingResponse, SettingResponseSchema } from '@/types/setting';
-import { getCurrentUser, getWorkspace } from '@/utils/common';
 import DBClient from '@/lib/db';
 
 export class SettingService {
@@ -18,15 +17,15 @@ export class SettingService {
     return SettingResponseSchema.parse(setting);
   }
 
-  async save(requestData: SettingRequest, { apiToken }: { apiToken: string }): Promise<void> {
-    const currentUser = await getCurrentUser(apiToken);
-    if (!currentUser) throw new Error('No user associated with this session');
-
-    const currentWorkspace = await getWorkspace(apiToken);
-
+  // The caller passes who is saving and for which workspace as the platform reported them for the
+  // session, never as the browser sent them.
+  async save(
+    requestData: SettingRequest,
+    { internalUserId, workspaceId }: { internalUserId: string; workspaceId: string },
+  ): Promise<void> {
     const settingByWorkspace = await this.prismaClient.setting.findFirst({
       where: {
-        workspaceId: currentWorkspace.id,
+        workspaceId,
       },
     });
 
@@ -38,9 +37,9 @@ export class SettingService {
           // @ts-ignore
           workingHours: requestData.workingHours,
           message: requestData.message,
-          createdById: currentUser.id,
+          createdById: internalUserId,
           senderId: requestData.senderId,
-          workspaceId: currentWorkspace?.id,
+          workspaceId,
         },
       });
 
@@ -58,7 +57,7 @@ export class SettingService {
         workingHours: requestData.workingHours,
         message: requestData.message,
         senderId: requestData.senderId,
-        workspaceId: currentWorkspace.id,
+        workspaceId,
       },
     });
   }

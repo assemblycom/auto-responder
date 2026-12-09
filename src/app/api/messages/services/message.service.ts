@@ -13,7 +13,7 @@ export class MessageService {
 
   async handleSendMessageWebhook(message: Message, { apiToken }: { apiToken: string }) {
     const settingService = new SettingService();
-    const copilotClient = new CopilotAPI(apiToken);
+    const copilotClient = CopilotAPI.forWebhookToken(apiToken);
     const workspace = await copilotClient.getWorkspace();
     const setting = await settingService.findByWorkspaceId(workspace.id);
     if (setting?.type === SettingType.DISABLED) {

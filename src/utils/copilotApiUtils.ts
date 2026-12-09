@@ -1,64 +1,50 @@
-import { copilotApi } from 'copilot-node-sdk';
+import { assemblyApi } from '@assembly-js/node-sdk';
 
 import { Message, SendMessageErrorResponse, SendMessageRequest } from '@/types/message';
 import appConfig from '@/config/app';
-import type { CopilotAPI as SDK } from 'copilot-node-sdk';
+type SDK = Awaited<ReturnType<typeof assemblyApi>>;
 import {
   ClientResponse,
   ClientResponseSchema,
   CompanyResponse,
   CompanyResponseSchema,
   InternalUsersResponseSchema,
-  MeResponse,
-  MeResponseSchema,
-  Token,
-  TokenSchema,
   WorkspaceResponse,
   WorkspaceResponseSchema,
 } from '@/types/common';
 
 export class CopilotAPI {
-  copilot: SDK;
+  private constructor(private readonly sdk: Promise<SDK>) {}
 
-  constructor(token: string) {
-    this.copilot = copilotApi({ apiKey: appConfig.copilotApiKey, token });
+  // For a person using the app: the platform is called as them, with the bearer their session token
+  // was exchanged for and no app key.
+  static forBearer(bearer: string): CopilotAPI {
+    return new CopilotAPI(Promise.resolve(assemblyApi({ bearer })));
   }
 
-  async me(): Promise<MeResponse | null> {
-    const tokenPayload = await this.getTokenPayload();
-    const id = tokenPayload?.internalUserId || tokenPayload?.clientId;
-    if (!tokenPayload || !id) return null;
-
-    const retrieveCurrentUserInfo = tokenPayload.internalUserId
-      ? this.copilot.retrieveInternalUser
-      : this.copilot.retrieveClient;
-    const currentUserInfo = await retrieveCurrentUserInfo({ id });
-
-    return MeResponseSchema.parse(currentUserInfo);
+  // For a webhook delivery: there is no browser to hold a bearer, so the platform's own token is
+  // used with the app key.
+  static forWebhookToken(token: string): CopilotAPI {
+    return new CopilotAPI(Promise.resolve(assemblyApi({ apiKey: appConfig.copilotApiKey, token })));
   }
 
   async getWorkspace(): Promise<WorkspaceResponse> {
-    return WorkspaceResponseSchema.parse(await this.copilot.retrieveWorkspace());
+    return WorkspaceResponseSchema.parse(await (await this.sdk).retrieveWorkspace());
   }
 
   async getClient(id: string): Promise<ClientResponse> {
-    return ClientResponseSchema.parse(await this.copilot.retrieveClient({ id }));
+    return ClientResponseSchema.parse(await (await this.sdk).retrieveClient({ id }));
   }
 
   async getInternalUsers() {
-    return InternalUsersResponseSchema.parse(await this.copilot.listInternalUsers({}));
-  }
-
-  async getTokenPayload(): Promise<Token | null> {
-    const tokenPayload = await this.copilot.getTokenPayload?.();
-    return tokenPayload ? TokenSchema.parse(tokenPayload) : null;
+    return InternalUsersResponseSchema.parse(await (await this.sdk).listInternalUsers({}));
   }
 
   async getCompany(id: string): Promise<CompanyResponse> {
-    return CompanyResponseSchema.parse(await this.copilot.retrieveCompany({ id }));
+    return CompanyResponseSchema.parse(await (await this.sdk).retrieveCompany({ id }));
   }
 
   async sendMessage(payload: SendMessageRequest): Promise<Partial<Message> | SendMessageErrorResponse> {
-    return this.copilot.sendMessage({ requestBody: payload });
+    return (await this.sdk).sendMessage({ requestBody: payload });
   }
 }

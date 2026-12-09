@@ -21,6 +21,7 @@ export type MeResponse = z.infer<typeof MeResponseSchema>;
 // Response schema for `/workspace` endpoint
 export const WorkspaceResponseSchema = z.object({
   id: z.string(),
+  portalUrl: z.string().nullish(),
   industry: z.string().optional(),
   isCompaniesEnabled: z.boolean().optional(),
   isClientDirectSignUpEnabled: z.boolean().optional(),

@@ -3,55 +3,18 @@ import { $Enums } from '@prisma/client';
 import { HOUR, SettingsData } from '@/constants';
 import { SettingResponse } from '@/types/setting';
 import AutoResponder from '@/app/components/AutoResponder';
+import { saveSettings } from '@/app/actions';
 import { SettingService } from '@/app/api/settings/services/setting.service';
 import { CopilotAPI } from '@/utils/copilotApiUtils';
-import { ClientResponse, CompanyResponse, InternalUsers, InternalUser, WorkspaceResponse } from '@/types/common';
-import { z } from 'zod';
-import appConfig from '@/config/app';
+import { InternalUser } from '@/types/common';
+import { sessionRecoveryFor, startPageSession } from '@/session/page-session';
+import { SessionBridge } from '@/session/SessionBridge';
+import { SessionStarting } from '@/session/SessionStarting';
 import InvalidToken from './components/InvalidToken';
 
 type SearchParams = { [key: string]: string | string[] | undefined };
 
 const settingsService = new SettingService();
-
-async function getContent(searchParams: SearchParams): Promise<{
-  client?: ClientResponse;
-  company?: CompanyResponse;
-  workspace?: WorkspaceResponse;
-  currentUserId?: string;
-}> {
-  if (!searchParams.token) {
-    return {
-      client: undefined,
-      company: undefined,
-    };
-  }
-
-  const copilotAPI = new CopilotAPI(z.string().parse(searchParams.token));
-  const result: {
-    client?: ClientResponse;
-    company?: CompanyResponse;
-    workspace?: WorkspaceResponse;
-    currentUserId?: string;
-  } = {};
-
-  const payload = await copilotAPI.getTokenPayload();
-  if (payload) {
-    result.currentUserId = payload?.internalUserId;
-  }
-
-  result.workspace = await copilotAPI.getWorkspace();
-
-  if (searchParams.clientId && typeof searchParams.clientId === 'string') {
-    result.client = await copilotAPI.getClient(searchParams.clientId);
-  }
-
-  if (searchParams.companyId && typeof searchParams.companyId === 'string') {
-    result.company = await copilotAPI.getCompany(searchParams.companyId);
-  }
-
-  return result;
-}
 
 const populateSettingsFormData = (settings: SettingResponse, currentUserId?: string): SettingsData => {
   return {
@@ -68,54 +31,34 @@ const populateSettingsFormData = (settings: SettingResponse, currentUserId?: str
   };
 };
 
-async function getInternalUsers(token: string): Promise<InternalUsers> {
-  const res = await fetch(`${appConfig.apiUrl}/api/internal-users?token=${token}`);
-  return await res.json();
-}
-
 export default async function Page({ searchParams }: { searchParams: SearchParams }) {
-  const token = z.string().safeParse(searchParams.token);
-  if (!token.success) {
+  const pageSession = await startPageSession(searchParams);
+  if (!pageSession) {
+    return <SessionStarting {...await sessionRecoveryFor(searchParams)} />;
+  }
+  const { session, identity } = pageSession;
+  // The settings decide what every client in the workspace is told, so a client's session is refused.
+  if (!identity.internalUserId) {
     return <InvalidToken />;
   }
 
-  const { workspace, currentUserId } = await getContent(searchParams);
-  const internalUsers = await getInternalUsers(searchParams.token as string);
-
-  let internalUsersWithClientAccessLimitedFalse: InternalUsers = { data: [] };
-  if (internalUsers.data) {
-    let _internalUsers = internalUsers.data.filter((user: InternalUser) => user.isClientAccessLimited !== true);
-    internalUsersWithClientAccessLimitedFalse = { data: _internalUsers };
-  }
-
-  const setting = await settingsService.findByWorkspaceId(workspace?.id as string);
-  const saveSettings = async (data: SettingsData) => {
-    'use server';
-    const setting = {
-      type: data.autoRespond,
-      message: data.response,
-      timezone: data.timezone,
-      workingHours: Array.isArray(data.selectedDays)
-        ? data.selectedDays.map((selectedDay) => ({
-            weekday: selectedDay.day,
-            startTime: selectedDay.startHour,
-            endTime: selectedDay.endHour,
-          }))
-        : data.selectedDays,
-      senderId: data.senderId,
-      workspaceId: workspace?.id,
-    };
-    await settingsService.save(setting, {
-      apiToken: z.string().parse(searchParams.token),
-    });
+  const copilotAPI = CopilotAPI.forBearer(session.bearer);
+  const [workspace, internalUsers, setting] = await Promise.all([
+    copilotAPI.getWorkspace(),
+    copilotAPI.getInternalUsers(),
+    settingsService.findByWorkspaceId(identity.workspaceId),
+  ]);
+  const internalUsersWithClientAccessLimitedFalse = {
+    data: (internalUsers.data ?? []).filter((user: InternalUser) => user.isClientAccessLimited !== true),
   };
 
   return (
     <main className="h-full">
+      <SessionBridge session={session} portalUrl={workspace.portalUrl} />
       <AutoResponder
         onSave={saveSettings}
         activeSettings={{
-          ...populateSettingsFormData(setting as SettingResponse, currentUserId),
+          ...populateSettingsFormData(setting as SettingResponse, identity.internalUserId),
         }}
         internalUsers={internalUsersWithClientAccessLimitedFalse}
         workspace={workspace}
