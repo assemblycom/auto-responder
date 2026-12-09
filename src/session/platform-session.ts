@@ -51,6 +51,16 @@ const unavailable = (step: string, status: number) => {
   return new SessionUnavailableError(`Session ${step} failed`);
 };
 
+// A request that got no answer at all is the platform being out of reach, the same as a 5xx from it.
+const NO_RESPONSE = 0;
+const reach = async (step: string, send: () => Promise<Response>): Promise<Response> => {
+  try {
+    return await send();
+  } catch {
+    throw unavailable(step, NO_RESPONSE);
+  }
+};
+
 /**
  * Trades the session token from the page URL for a bearer. The platform allows this once per token,
  * so the URL stops being a credential the moment the page has loaded. Resolves to null when the
@@ -76,15 +86,17 @@ export const exchangeSessionToken = async (token: string): Promise<ExchangedSess
   }
 
   // Sent through the SDK's fetch so the call carries the SDK version header.
-  const response = await sdk.fetch('/v1/session', {
-    method: 'POST',
-    // Sent without the session id the SDK would add: the exchange is what spends it.
-    headers: {
-      [API_KEY_HEADER]: `${payload.workspaceId}/${apiKey}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({ sessionId: payload.tokenId }),
-  });
+  const response = await reach('exchange', () =>
+    sdk.fetch('/v1/session', {
+      method: 'POST',
+      // Sent without the session id the SDK would add: the exchange is what spends it.
+      headers: {
+        [API_KEY_HEADER]: `${payload.workspaceId}/${apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ sessionId: payload.tokenId }),
+    }),
+  );
   if (!response.ok) {
     // Anything but a refusal is the platform failing, which must not look like an ended session.
     if (response.status >= SERVER_ERROR) {
@@ -140,16 +152,18 @@ export const verifySessionBearer = async (bearer: string | null | undefined): Pr
   if (cached && cached.until > Date.now()) return cached.identity;
   verified.delete(bearer);
 
-  const response = await fetch(`${OpenAPI.BASE.replace(/\/$/, '')}/v1/session/verify`, {
-    method: 'GET',
-    headers: {
-      [API_KEY_HEADER]: appApiKey(),
-      [VIEWER_BEARER_HEADER]: bearer,
-      [SDK_VERSION_HEADER]: SDK_VERSION,
-      accept: 'application/json',
-    },
-    cache: 'no-store',
-  });
+  const response = await reach('verify', () =>
+    fetch(`${OpenAPI.BASE.replace(/\/$/, '')}/v1/session/verify`, {
+      method: 'GET',
+      headers: {
+        [API_KEY_HEADER]: appApiKey(),
+        [VIEWER_BEARER_HEADER]: bearer,
+        [SDK_VERSION_HEADER]: SDK_VERSION,
+        accept: 'application/json',
+      },
+      cache: 'no-store',
+    }),
+  );
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
       code?: unknown;

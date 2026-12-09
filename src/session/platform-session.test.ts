@@ -153,6 +153,13 @@ describe('verifySessionBearer', () => {
 
   // A key the gateway does not know is refused with a 401 that is not about the bearer. Treating
   // that as an ended session would hide a misconfigured key behind an endless reload.
+  it('reports a request the platform never answered as the platform failing', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+    await expect(exchangeSessionToken(AUTHENTICATED_TOKEN)).rejects.toBeInstanceOf(SessionUnavailableError);
+    await expect(verifySessionBearer(newBearer())).rejects.toBeInstanceOf(SessionUnavailableError);
+  });
+
   it.each([
     [401, { message: 'Unauthorized' }],
     [403, { message: 'Forbidden' }],
