@@ -94,6 +94,28 @@ describe('withSession', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // An outage while renewing must stay retryable; telling the user to reopen the app would be wrong.
+  it.each([
+    ['answers with a server error', async () => Response.json({}, { status: 503 })],
+    ['cannot be reached', async () => Promise.reject(new TypeError('fetch failed'))],
+  ])('reports a retryable error when the exchange %s', async (_case, reply) => {
+    const { adoptServerSession, withSession, SessionRenewalError } = await loadSession();
+    adoptServerSession(SERVER_SESSION);
+    fetchMock.mockImplementation(reply);
+    const call = serverCall(SESSION_ENDED);
+
+    await expect(withSession(call)).rejects.toBeInstanceOf(SessionRenewalError);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the ended session when the platform refuses the host's token", async () => {
+    const { adoptServerSession, withSession } = await loadSession();
+    adoptServerSession(SERVER_SESSION);
+    fetchMock.mockImplementation(async () => Response.json({}, { status: 401 }));
+
+    expect(await withSession(serverCall(SESSION_ENDED))).toEqual(SESSION_ENDED);
+  });
+
   it('does not ask a host for a token when the page is not embedded', async () => {
     const { adoptServerSession, withSession } = await loadSession();
     adoptServerSession(SERVER_SESSION);
@@ -128,6 +150,17 @@ describe('session renewal', () => {
     const call = serverCall('messages');
     await withSession(call);
     expect(call.mock.calls).toEqual([['renewed-bearer']]);
+  });
+
+  it('tries again while the bearer still works when a scheduled renewal fails', async () => {
+    const { adoptServerSession } = await loadSession();
+    adoptServerSession(SERVER_SESSION);
+    fetchMock.mockImplementationOnce(async () => Response.json({}, { status: 503 }));
+
+    await vi.advanceTimersByTimeAsync(55 * 60_000);
+    expect(bridge.refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bridge.refresh).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a newer bearer when the server re-renders with the one it started with', async () => {

@@ -2,6 +2,14 @@ import { AssemblyBridge } from '@assembly-js/app-bridge';
 import { isSessionEnded, SESSION_EXCHANGE_PATH, SessionEnded } from '@/session/constants';
 
 export type BrowserSession = { bearer: string; expiresAt: number };
+/** A renewal that failed for a reason that is not about the session, such as the server being down. */
+export class SessionRenewalError extends Error {
+  constructor() {
+    super('The session could not be renewed. Please try again.');
+  }
+}
+
+const SERVER_ERROR = 500;
 // Renewed this long before the bearer expires, so a request never goes out with a dead one.
 const RENEW_BEFORE_EXPIRY_MS = 5 * 60_000;
 const MIN_RENEW_DELAY_MS = 30_000;
@@ -17,7 +25,7 @@ const schedule = () => {
   // Once the bearer is dead the next refused request renews it, so the timer has nothing left to protect.
   if (!session || session.expiresAt * 1000 <= Date.now()) return;
   const delay = Math.max(session.expiresAt * 1000 - Date.now() - RENEW_BEFORE_EXPIRY_MS, MIN_RENEW_DELAY_MS);
-  timer = setTimeout(() => void renewSession(), delay);
+  timer = setTimeout(() => void renewSession().catch(() => null), delay);
 };
 
 const setSession = (next: BrowserSession) => {
@@ -57,23 +65,29 @@ const exchange = async (): Promise<string | null> => {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token }),
   });
+  // A server error says nothing about the token; only a refusal means there is no session to be had.
+  if (response.status >= SERVER_ERROR) throw new SessionRenewalError();
   if (!response.ok) return null;
   const next = (await response.json()) as BrowserSession;
   setSession(next);
   return next.bearer;
 };
 
-// Concurrent callers share one renewal, because each exchange spends the token it was given.
+/**
+ * Gets a new bearer through the host. Resolves to null when there is no session to be had: the host
+ * gave no token, or the platform refused the one it gave. Rejects with SessionRenewalError when the
+ * attempt itself failed, which is worth trying again. Concurrent callers share one renewal, because
+ * each exchange spends the token it was given.
+ */
 export const renewSession = (): Promise<string | null> => {
   renewing ??= exchange()
-    .catch(() => null)
-    .then((bearer) => {
-      // A failed renewal leaves the current bearer in place and is tried again while it still works.
-      if (!bearer) schedule();
-      return bearer;
+    .catch(() => {
+      throw new SessionRenewalError();
     })
     .finally(() => {
       renewing = null;
+      // A renewal that got no bearer leaves the current one in place and is tried again while it still works.
+      schedule();
     });
   return renewing;
 };
@@ -81,6 +95,7 @@ export const renewSession = (): Promise<string | null> => {
 /**
  * Runs a call to this app's server with the session bearer. When the server answers that the
  * session behind the bearer ended, it gets a new one through the host and runs the call once more.
+ * Rejects with SessionRenewalError when a new bearer could not be fetched for a passing reason.
  */
 export const withSession = async <T>(
   call: (bearer: string | null) => Promise<T | SessionEnded>,

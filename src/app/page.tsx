@@ -54,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
 
   return (
     <main className="h-full">
-      <SessionBridge session={session} />
+      <SessionBridge session={session} portalUrl={workspace.portalUrl} />
       <AutoResponder
         onSave={saveSettings}
         activeSettings={{
